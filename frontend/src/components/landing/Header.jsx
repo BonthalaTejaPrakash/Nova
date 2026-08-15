@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Menu, X } from "lucide-react";
 
 const links = [
@@ -36,7 +37,14 @@ export const Header = () => {
           ))}
         </nav>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-4">
+          <Link
+            to="/auth"
+            data-testid="header-signin-link"
+            className="hidden sm:inline text-sm text-white/60 hover:text-white transition-colors"
+          >
+            Sign In
+          </Link>
           <a
             href="#waitlist"
             data-testid="header-waitlist-cta"

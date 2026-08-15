@@ -1,7 +1,18 @@
+import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
+import axios from "axios";
 import { WaitlistForm } from "@/components/landing/WaitlistForm";
 
 export const Hero = () => {
+  const [count, setCount] = useState(null);
+
+  useEffect(() => {
+    axios
+      .get(`${process.env.REACT_APP_BACKEND_URL}/api/waitlist/count`)
+      .then((r) => setCount(r.data.count))
+      .catch(() => {});
+  }, []);
+
   return (
     <section id="top" className="relative overflow-hidden grid-bg" data-testid="hero-section">
       <div className="absolute inset-0 hero-glow pointer-events-none" />
@@ -37,6 +48,12 @@ export const Hero = () => {
 
           <div id="waitlist" className="mt-10 scroll-mt-28">
             <WaitlistForm />
+            {count !== null && count > 0 && (
+              <p className="mt-4 font-mono-tech text-xs text-white/50 flex items-center gap-2" data-testid="waitlist-counter">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 status-dot" />
+                {count} builder{count === 1 ? "" : "s"} already waiting
+              </p>
+            )}
           </div>
 
           <div className="mt-12 flex flex-wrap gap-x-10 gap-y-4 font-mono-tech text-xs text-white/40">
