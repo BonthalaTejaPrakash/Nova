@@ -1,0 +1,123 @@
+{
+  "theme": "dark",
+  "typography": {
+    "fonts": {
+      "headings": "Outfit",
+      "body": "Inter",
+      "mono": "JetBrains Mono"
+    },
+    "scale": {
+      "h1": "text-4xl sm:text-5xl lg:text-6xl tracking-tighter font-light",
+      "h2": "text-2xl sm:text-3xl lg:text-4xl tracking-tight font-medium",
+      "h3": "text-xl sm:text-2xl tracking-tight",
+      "body": "text-base leading-relaxed text-foreground/80",
+      "overline": "text-xs tracking-[0.2em] uppercase text-muted-foreground font-mono"
+    },
+    "rules": [
+      "Use Outfit for Headings to provide a clean, futuristic, tech-forward feel.",
+      "Use JetBrains Mono for 'terminal', 'architecture', and 'log' components to sell the OS vibe.",
+      "Never center-align body text. Keep paragraphs left-aligned for readability."
+    ]
+  },
+  "colors": {
+    "palette": {
+      "background": "#050505",
+      "surface": "#0A0A0A",
+      "card": "#111111",
+      "border": "rgba(255, 255, 255, 0.08)",
+      "text_primary": "#FFFFFF",
+      "text_secondary": "#A3A3A3",
+      "accent": "#FFFFFF"
+    },
+    "rules": [
+      "Archetype 4: Swiss & High-Contrast (Brutalism mixed with Future Tech).",
+      "Monochrome dominance. Use #050505 as the absolute base.",
+      "No generic blue or purple SaaS gradients.",
+      "Primary CTA buttons must be pure #FFFFFF background with #000000 text.",
+      "Use borders aggressively to define structure: border-white/10."
+    ]
+  },
+  "visual_enhancers": {
+    "surfaces": "Technical/Terminal look. 1px solid borders, zero drop shadows (flat), sharp or slightly rounded (2px-4px) corners.",
+    "effects": "Use CSS radial-gradients with extremely low opacity to create focal points, rather than overt gradients.",
+    "glassmorphism": "Used ONLY for sticky navbar. backdrop-blur-xl bg-[#050505]/80 border-b border-white/10. NO purely transparent backgrounds over content."
+  },
+  "layouts": {
+    "spacing": "Generous. py-24 or py-32 for major sections.",
+    "grids": "Use 'The Bento Grid Protocol - Mode A' for Features. Asymmetric combinations of col-span-8 and col-span-4. Ensure structural tension.",
+    "architecture": "Use nested borders and flex layouts to visually represent the stack (USER -> WEB APP -> VPS -> NOVA CORE)."
+  },
+  "motion": {
+    "scroll": "Smooth scrolling via Lenis is MANDATORY.",
+    "interactions": "Hover on cards should translate-y by 2px and slightly brighten border (border-white/20).",
+    "timeline": "Staggered entrance for 'Task States' logs. Use Framer Motion to make it look like a live terminal executing."
+  },
+  "components": [
+    {
+      "name": "Header",
+      "instructions": "Sticky nav (fixed top, z-50). Glassmorphism background. Must contain Logo (NOVA), Links, Waitlist CTA. Add data-testid to links and CTA."
+    },
+    {
+      "name": "Hero Section",
+      "instructions": "Massive typography ('NOVA AI OS'). Minimalist input field for waitlist email capture. 'Jarvis Mode' orb representation (a subtle pulsing pure white/gray CSS radial glow, NOT a fake AI image)."
+    },
+    {
+      "name": "Product Showcase / Terminal UI",
+      "instructions": "Simulate the OS. A sleek window showing task timeline (QUEUED -> RUNNING -> COMPLETED). Monospace fonts for logs. Real-time aesthetic."
+    },
+    {
+      "name": "Features Grid",
+      "instructions": "Bento box layout. Deep #111111 cards. 1px borders. Highlight: Always-on tasks, Memory, Subagents, Tools. Use lucide-react icons."
+    },
+    {
+      "name": "Architecture Section",
+      "instructions": "Technical diagram layout. Use monospace typography and 1px lines to connect blocks representing the system."
+    },
+    {
+      "name": "Integrations Strip",
+      "instructions": "Static dense grid or slow marquee of integration names/logos (Telegram, Slack, Discord, Github, Google). Monotone/white logos only."
+    },
+    {
+      "name": "Pricing Tiers",
+      "instructions": "FREE / STARTER / PRO / BUSINESS. Differentiate PRO with a stark white background (inverted card)."
+    }
+  ],
+  "accessibility": [
+    "Ensure contrast ratios (4.5:1 for body text against dark backgrounds).",
+    "Include data-testid on all interactive elements (e.g. data-testid='waitlist-submit-button').",
+    "Focus states must be highly visible (e.g., focus:ring-2 focus:ring-white)."
+  ],
+  "media": {
+    "images": [
+      {
+        "url": "https://images.unsplash.com/photo-1709625862266-014ef072fd93?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjY2NzV8MHwxfHNlYXJjaHwyfHxhYnN0cmFjdCUyMGRhcmslMjB0ZWNofGVufDB8fHx8MTc4Njc4MzY1M3ww&ixlib=rb-4.1.0&q=85",
+        "category": "Hero Background Texture",
+        "description": "Abstract curved dark object. Place absolutely behind hero, set to very low opacity (10-15%) and mix-blend-screen to add atmospheric depth without looking like cheap AI art."
+      }
+    ],
+    "icons": "Use lucide-react for standard UI icons. Use react-icons for integration logos (e.g., FaSlack, FaDiscord, FaGithub)."
+  },
+  "dependencies_to_install": [
+    "framer-motion",
+    "lucide-react",
+    "react-icons",
+    "@studio-freight/react-lenis"
+  ],
+  "instructions_to_main_agent": [
+    "Execute yarn add or npm install for dependencies: framer-motion, lucide-react, react-icons, @studio-freight/react-lenis.",
+    "Set the Tailwind config to dark mode by default if required, or hardcode dark classes.",
+    "Implement a bespoke HTML/Tailwind structure for the landing page. Avoid basic Shadcn templates if they feel too 'generic SaaS'.",
+    "Implement the 'Jarvis Mode' orb using clean CSS radial-gradients and pulsing animations.",
+    "Add 'data-testid' to every actionable element.",
+    "Make sure the navbar is sticky with a dark semi-transparent background."
+  ],
+  "UNIVERSAL_GUIDELINES_FOR_MAIN_AGENT": [
+    "Don't make generic centered layouts, simplistic gradients, and uniform styling.",
+    "Create depth through layered design elements with z-index hierarchy.",
+    "Use glass-morphism effects with backdrop filters (12-24px blur) where appropriate, but NEVER use fully transparent backgrounds under text or in the navbar.",
+    "You MUST NOT apply universal transition (e.g., transition: all). Add transitions for specific properties only.",
+    "You MUST NOT center align the app container in index.css.",
+    "Always use modern button styles (sharp or pill) with interaction animations.",
+    "NEVER use AI assistant Emoji characters (🤖🧠) for icons. Use lucide-react or phosphor icons."
+  ]
+}
