@@ -419,37 +419,22 @@ async def chat_stream(input: ChatInput, user: dict = Depends(get_current_user)):
         "created_at": now, "completed_at": None, "error": None, "session_id": sid,
     })
 
+    model_settings = await get_model_settings(user_id)
+
     async def events():
         parts = []
-        error_msg = None
-        try:
-            headers = {"Authorization": f"Bearer {OPENROUTER_API_KEY}", "Content-Type": "application/json"}
-            body = {"model": OPENROUTER_MODEL, "messages": llm_messages, "stream": True, "temperature": 0.7, "max_tokens": 1000}
-            async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=10.0)) as http_client:
-                async with http_client.stream("POST", "https://openrouter.ai/api/v1/chat/completions", headers=headers, json=body) as r:
-                    if r.status_code != 200:
-                        raw = await r.aread()
-                        try:
-                            error_msg = json.loads(raw).get("error", {}).get("message") or "AI provider error"
-                        except ValueError:
-                            error_msg = f"AI provider error (HTTP {r.status_code})"
-                    else:
-                        async for line in r.aiter_lines():
-                            if not line.startswith("data: "):
-                                continue
-                            data = line[6:]
-                            if data == "[DONE]":
-                                break
-                            try:
-                                chunk = json.loads(data)
-                                text = chunk["choices"][0].get("delta", {}).get("content") or ""
-                            except (ValueError, KeyError, IndexError):
-                                continue
-                            if text:
-                                parts.append(text)
-                                yield f"data: {json.dumps({'text': text})}\n\n"
-        except httpx.HTTPError:
-            error_msg = "AI service unreachable"
+        errors = []
+        for att in [model_settings.get("primary"), model_settings.get("fallback")]:
+            if not att or parts:
+                continue
+            try:
+                async for text in stream_provider(att["provider"], att["model"], llm_messages):
+                    parts.append(text)
+                    yield f"data: {json.dumps({'text': text})}\n\n"
+            except (RuntimeError, httpx.HTTPError, KeyError) as e:
+                if not parts:
+                    errors.append(str(e))
+        error_msg = None if parts else ("; ".join(errors) or None)
 
         finished = datetime.now(timezone.utc).isoformat()
         if error_msg or not parts:
@@ -560,12 +545,328 @@ async def seed_admin():
         await db.users.update_one({"email": email}, {"$set": {"password_hash": hash_password(ADMIN_PASSWORD), "role": "admin"}})
 
 
+# ==================== MODEL PROVIDERS ====================
+
+NVIDIA_API_KEY = os.environ.get('NVIDIA_API_KEY', '')
+
+PROVIDERS = {
+    "openrouter": {"base_url": "https://openrouter.ai/api/v1"},
+    "nvidia": {"base_url": "https://integrate.api.nvidia.com/v1"},
+}
+
+AVAILABLE_MODELS = {
+    "openrouter": [
+        "openrouter/free",
+        "deepseek/deepseek-chat-v3-0324:free",
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "meta-llama/llama-3.2-3b-instruct:free",
+        "qwen/qwen-2.5-72b-instruct:free",
+        "mistralai/mistral-small-3.1-24b-instruct:free",
+    ],
+    "nvidia": [
+        "meta/llama-3.3-70b-instruct",
+        "meta/llama-3.1-8b-instruct",
+        "deepseek-ai/deepseek-r1",
+        "qwen/qwen2.5-coder-32b-instruct",
+        "mistralai/mixtral-8x22b-instruct-v0.1",
+    ],
+}
+
+
+def provider_key(provider: str) -> str:
+    return OPENROUTER_API_KEY if provider == "openrouter" else NVIDIA_API_KEY
+
+
+def default_model_settings() -> dict:
+    return {
+        "primary": {"provider": "openrouter", "model": OPENROUTER_MODEL},
+        "fallback": {"provider": "nvidia", "model": "meta/llama-3.3-70b-instruct"},
+    }
+
+
+async def get_model_settings(user_id: str) -> dict:
+    doc = await db.model_settings.find_one({"user_id": user_id}, {"_id": 0})
+    return doc["settings"] if doc else default_model_settings()
+
+
+async def stream_provider(provider: str, model: str, llm_messages: list):
+    key = provider_key(provider)
+    if not key:
+        raise RuntimeError(f"{provider}: API key not configured")
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    body = {"model": model, "messages": llm_messages, "stream": True, "temperature": 0.7, "max_tokens": 1200}
+    async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=15.0)) as http_client:
+        async with http_client.stream("POST", f"{PROVIDERS[provider]['base_url']}/chat/completions", headers=headers, json=body) as r:
+            if r.status_code != 200:
+                raw = await r.aread()
+                try:
+                    msg = json.loads(raw).get("error", {}).get("message") or f"HTTP {r.status_code}"
+                except ValueError:
+                    msg = f"HTTP {r.status_code}"
+                raise RuntimeError(f"{provider}: {msg}")
+            async for line in r.aiter_lines():
+                if not line.startswith("data: "):
+                    continue
+                data = line[6:]
+                if data == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data)
+                    text = chunk["choices"][0].get("delta", {}).get("content") or ""
+                except (ValueError, KeyError, IndexError):
+                    continue
+                if text:
+                    yield text
+
+
+async def call_llm(llm_messages: list, settings: dict, max_tokens: int = 2500) -> tuple:
+    errors = []
+    for att in [settings.get("primary"), settings.get("fallback")]:
+        if not att:
+            continue
+        key = provider_key(att["provider"])
+        if not key:
+            errors.append(f"{att['provider']}: API key not configured")
+            continue
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(150.0, connect=15.0)) as http_client:
+                r = await http_client.post(
+                    f"{PROVIDERS[att['provider']]['base_url']}/chat/completions",
+                    headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                    json={"model": att["model"], "messages": llm_messages, "temperature": 0.7, "max_tokens": max_tokens},
+                )
+            if r.status_code != 200:
+                errors.append(f"{att['provider']}: HTTP {r.status_code}")
+                continue
+            content = r.json()["choices"][0]["message"]["content"]
+            if content:
+                return content, att
+            errors.append(f"{att['provider']}: empty response")
+        except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
+            errors.append(f"{att['provider']}: {e}")
+    raise RuntimeError("; ".join(errors) or "All providers failed")
+
+
+class ModelChoice(BaseModel):
+    provider: str = Field(pattern="^(openrouter|nvidia)$")
+    model: str = Field(min_length=1, max_length=120)
+
+
+class ModelSettingsInput(BaseModel):
+    primary: ModelChoice
+    fallback: Optional[ModelChoice] = None
+
+
+@api_router.get("/settings/models")
+async def get_settings_models(user: dict = Depends(get_current_user)):
+    return {
+        "settings": await get_model_settings(user["user_id"]),
+        "available": AVAILABLE_MODELS,
+        "providers_configured": {"openrouter": bool(OPENROUTER_API_KEY), "nvidia": bool(NVIDIA_API_KEY)},
+    }
+
+
+@api_router.put("/settings/models")
+async def put_settings_models(input: ModelSettingsInput, user: dict = Depends(get_current_user)):
+    settings = input.model_dump()
+    await db.model_settings.update_one({"user_id": user["user_id"]}, {"$set": {"settings": settings}}, upsert=True)
+    return settings
+
+
+# ==================== BACKGROUND RESEARCH TASKS ====================
+
+class ResearchInput(BaseModel):
+    prompt: str = Field(min_length=3, max_length=2000)
+
+
+def _ddg_search(query: str, max_results: int = 8) -> list:
+    from ddgs import DDGS
+    with DDGS() as d:
+        return list(d.text(query, max_results=max_results))
+
+
+async def add_task_event(task_id: str, text: str):
+    await db.tasks.update_one(
+        {"task_id": task_id},
+        {"$push": {"events": {"text": text, "created_at": datetime.now(timezone.utc).isoformat()}}},
+    )
+
+
+async def run_research_task(task_id: str, user_id: str, prompt: str):
+    try:
+        await db.tasks.update_one({"task_id": task_id}, {"$set": {"status": "RUNNING"}})
+        await add_task_event(task_id, "Understanding request")
+        settings = await get_model_settings(user_id)
+
+        await add_task_event(task_id, "Searching the web")
+        try:
+            results = await asyncio.to_thread(_ddg_search, prompt)
+        except Exception as e:
+            logger.warning(f"Web search failed for task {task_id}: {e}")
+            results = []
+        sources = [{"title": r.get("title", ""), "url": r.get("href", ""), "snippet": r.get("body", "")} for r in results]
+        await add_task_event(task_id, f"Read {len(sources)} sources" if sources else "Web search unavailable - using model knowledge")
+
+        await add_task_event(task_id, "Analyzing and writing report")
+        context = "\n\n".join(f"[{i+1}] {s['title']}\n{s['url']}\n{s['snippet']}" for i, s in enumerate(sources))
+        sys_p = (
+            "You are NOVA's research agent. Write a clear, well-structured plain-text report "
+            "with short headings and bullet points. Cite sources as [n] where relevant. Be factual and concise."
+        )
+        user_p = f"Research request: {prompt}"
+        if context:
+            user_p += f"\n\nWeb search results:\n{context}"
+        report, used = await call_llm(
+            [{"role": "system", "content": sys_p}, {"role": "user", "content": user_p}], settings
+        )
+
+        finished = datetime.now(timezone.utc).isoformat()
+        await db.tasks.update_one({"task_id": task_id}, {"$set": {
+            "status": "COMPLETED", "completed_at": finished, "result": report,
+            "sources": sources, "model_used": f"{used['provider']} · {used['model']}",
+        }})
+        await add_task_event(task_id, "Report ready")
+        await db.notifications.insert_one({
+            "notification_id": f"ntf_{uuid.uuid4().hex[:8]}", "user_id": user_id,
+            "text": f"Research completed: {prompt[:50]}", "level": "info", "created_at": finished,
+        })
+    except Exception as e:
+        logger.error(f"Research task {task_id} failed: {e}")
+        finished = datetime.now(timezone.utc).isoformat()
+        await db.tasks.update_one({"task_id": task_id}, {"$set": {"status": "FAILED", "error": str(e), "completed_at": finished}})
+        await db.notifications.insert_one({
+            "notification_id": f"ntf_{uuid.uuid4().hex[:8]}", "user_id": user_id,
+            "text": f"Research failed: {prompt[:50]}", "level": "error", "created_at": finished,
+        })
+
+
+@api_router.post("/tasks/research")
+async def create_research_task(input: ResearchInput, user: dict = Depends(get_current_user)):
+    task_id = f"tsk_{uuid.uuid4().hex[:8]}"
+    now = datetime.now(timezone.utc).isoformat()
+    task = {
+        "task_id": task_id, "user_id": user["user_id"], "type": "research",
+        "title": input.prompt[:60], "prompt": input.prompt, "status": "QUEUED",
+        "created_at": now, "completed_at": None, "error": None,
+        "result": None, "sources": [], "events": [],
+    }
+    await db.tasks.insert_one(dict(task))
+    asyncio.create_task(run_research_task(task_id, user["user_id"], input.prompt))
+    return task
+
+
+@api_router.get("/tasks/{task_id}")
+async def get_task(task_id: str, user: dict = Depends(get_current_user)):
+    task = await db.tasks.find_one({"task_id": task_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return task
+
+
+# ==================== AUTOMATIONS ====================
+
+class AutomationInput(BaseModel):
+    prompt: str = Field(min_length=3, max_length=1000)
+    schedule_type: str = Field(pattern="^(hourly|daily|weekly)$")
+    run_at_utc: Optional[str] = Field(default=None, pattern="^([01][0-9]|2[0-3]):[0-5][0-9]$")
+    weekday: Optional[int] = Field(default=None, ge=0, le=6)
+
+
+def compute_next_run(schedule_type: str, run_at_utc: Optional[str], weekday: Optional[int]) -> datetime:
+    now = datetime.now(timezone.utc)
+    if schedule_type == "hourly":
+        return now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    h, m = map(int, (run_at_utc or "08:00").split(":"))
+    candidate = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    if schedule_type == "daily":
+        if candidate <= now:
+            candidate += timedelta(days=1)
+        return candidate
+    wd = weekday if weekday is not None else 0
+    candidate += timedelta(days=(wd - candidate.weekday()) % 7)
+    if candidate <= now:
+        candidate += timedelta(days=7)
+    return candidate
+
+
+async def run_automation(auto: dict):
+    task_id = f"tsk_{uuid.uuid4().hex[:8]}"
+    now = datetime.now(timezone.utc).isoformat()
+    await db.tasks.insert_one({
+        "task_id": task_id, "user_id": auto["user_id"], "type": "automation",
+        "title": auto["prompt"][:60], "prompt": auto["prompt"], "status": "QUEUED",
+        "created_at": now, "completed_at": None, "error": None,
+        "result": None, "sources": [], "events": [], "automation_id": auto["automation_id"],
+    })
+    await run_research_task(task_id, auto["user_id"], auto["prompt"])
+
+
+async def automation_loop():
+    while True:
+        try:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            due = await db.automations.find({"status": "active", "next_run_at": {"$lte": now_iso}}, {"_id": 0}).to_list(20)
+            for auto in due:
+                next_run = compute_next_run(auto["schedule_type"], auto.get("run_at_utc"), auto.get("weekday"))
+                await db.automations.update_one(
+                    {"automation_id": auto["automation_id"]},
+                    {"$set": {"last_run_at": now_iso, "next_run_at": next_run.isoformat()}},
+                )
+                asyncio.create_task(run_automation(auto))
+        except Exception as e:
+            logger.error(f"Automation loop error: {e}")
+        await asyncio.sleep(60)
+
+
+@api_router.get("/automations")
+async def list_automations(user: dict = Depends(get_current_user)):
+    return await db.automations.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).to_list(50)
+
+
+@api_router.post("/automations")
+async def create_automation(input: AutomationInput, user: dict = Depends(get_current_user)):
+    if input.schedule_type in ("daily", "weekly") and not input.run_at_utc:
+        raise HTTPException(status_code=422, detail="run_at_utc is required for daily/weekly schedules")
+    now = datetime.now(timezone.utc).isoformat()
+    auto = {
+        "automation_id": f"auto_{uuid.uuid4().hex[:10]}", "user_id": user["user_id"],
+        "prompt": input.prompt, "schedule_type": input.schedule_type,
+        "run_at_utc": input.run_at_utc, "weekday": input.weekday,
+        "status": "active", "created_at": now, "last_run_at": None,
+        "next_run_at": compute_next_run(input.schedule_type, input.run_at_utc, input.weekday).isoformat(),
+    }
+    await db.automations.insert_one(dict(auto))
+    return auto
+
+
+@api_router.post("/automations/{automation_id}/toggle")
+async def toggle_automation(automation_id: str, user: dict = Depends(get_current_user)):
+    auto = await db.automations.find_one({"automation_id": automation_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not auto:
+        raise HTTPException(status_code=404, detail="Automation not found")
+    new_status = "paused" if auto["status"] == "active" else "active"
+    update = {"status": new_status}
+    if new_status == "active":
+        update["next_run_at"] = compute_next_run(auto["schedule_type"], auto.get("run_at_utc"), auto.get("weekday")).isoformat()
+    await db.automations.update_one({"automation_id": automation_id}, {"$set": update})
+    return {**auto, **update}
+
+
+@api_router.delete("/automations/{automation_id}")
+async def delete_automation(automation_id: str, user: dict = Depends(get_current_user)):
+    result = await db.automations.delete_one({"automation_id": automation_id, "user_id": user["user_id"]})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Automation not found")
+    return {"status": "deleted"}
+
+
 @app.on_event("startup")
 async def startup():
     await db.users.create_index("email", unique=True)
     await db.login_attempts.create_index("identifier")
     await db.user_sessions.create_index("session_token")
     await seed_admin()
+    asyncio.create_task(automation_loop())
 
 
 app.include_router(api_router)

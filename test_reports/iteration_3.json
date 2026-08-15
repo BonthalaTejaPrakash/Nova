@@ -1,0 +1,41 @@
+{
+  "summary": "Iteration 3 end-to-end testing of NOVA AI OS new features: background research tasks, automations (create/list/toggle/delete + scheduled execution), model settings (get/put/persistence/validation), voice buttons, chat streaming with provider fallback, plus regression on prior tabs. 17/17 backend pytest cases pass (16 in test_new_features.py + 1 automation execution test). Frontend Playwright verified full Tasks flow (research prompt \u2192 QUEUED \u2192 COMPLETED in ~10s, expandable task-detail with PROGRESS events, REPORT and SOURCES), Automations flow (create daily/hourly, toggle to PAUSED, delete), Settings flow (both providers CONFIGURED, primary provider selection persists across reload), voice controls (mic + speaker buttons render, speaker toggle flips VolumeX\u2194Volume2 and border-white class), chat streaming reply in ~12s, plus regression on memory/devices/logout tabs.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Chat send when 'While You Were Away' panel is visible", "issue": "The Away panel overlays the top of the chat area on first dashboard load and can visually obscure/intercept content near the top. Clicking chat-send-button worked (force=True) but a real user may need to dismiss the panel first. Not a functional bug \u2014 just something to keep an eye on for UX polish (panel should not overlap the messages/input, or should auto-dismiss on tab change).", "affected_selectors": ["away-panel", "chat-messages"]}
+    ],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_new_features.py",
+    "/app/backend/tests/test_automation_exec.py",
+    "/app/test_reports/pytest/new_features_results.xml"
+  ],
+  "action_items": [
+    "OPTIONAL/UX: consider auto-dismissing the 'While You Were Away' panel when switching tabs, or moving it out of the chat viewport so it doesn't visually overlap the message list on first load.",
+    "OPTIONAL/BE: chat_stream task stays RUNNING forever if client aborts SSE mid-stream (no janitor) \u2014 same note carried from iteration 2 code review. Consider a max-age sweeper.",
+    "OPTIONAL/BE: research task background asyncio.create_task(run_research_task(...)) has no timeout; a wedged web-search + LLM call could keep task RUNNING indefinitely. Consider asyncio.wait_for with a ceiling (e.g., 5 min)."
+  ],
+  "critical_code_review_comments": [
+    "AutomationsPanel.toUtcHHMM: converts local HH:MM to UTC using today's date via new Date() with setHours(h,m). Works for most cases but skips DST edge cases and rounds incorrectly if the user's browser is in a fractional-offset timezone \u2014 minor.",
+    "automation_loop uses ISO-string comparison for next_run_at ($lte now_iso). Because both are UTC ISO strings this is lexicographically safe, but if any legacy doc had a non-Z or non-UTC format it would silently miss/mis-fire. Consider storing next_run_at as a real BSON datetime.",
+    "run_automation calls run_research_task inline (awaited within the caller asyncio.create_task) \u2014 fine, but a single slow research task blocks that fire-and-forget coroutine (not the loop). Given many automations firing at once you could stack many concurrent httpx/LLM calls. Consider a per-user concurrency limit or a semaphore.",
+    "server.py is 885 lines \u2014 approaching the 700-line split guideline. Suggest splitting into modules: auth.py, chat.py, research.py, automations.py, settings.py, providers.py.",
+    "get_model_settings has no schema validation \u2014 a manually corrupted mongo doc could break stream_provider. Consider validating with ModelSettingsInput on read.",
+    "compute_next_run for hourly ignores minute offset entirely (always top of the hour). If a user creates an hourly automation at 10:47:30, first run at 11:00 is fine, but there's no way to schedule \"every hour at :30\". Documented behavior, but callable UX gap.",
+    "add_task_event uses $push without a cap on events array \u2014 a stuck task could grow the array unboundedly. Consider $push with $slice: -50."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_new_features.py (new)",
+    "/app/backend/tests/test_automation_exec.py (new)"
+  ],
+  "success_rate": {"backend": "100% (17/17 new + 19/19 prior regression)", "frontend": "100% (all flows verified: tasks, automations, settings, chat streaming, voice buttons, memory, devices, logout)"},
+  "test_credentials": "Admin tejaprakash931@gmail.com / NovaAdmin@2026 works. Test users created dynamically with TEST_i3_ prefix + one UI user test_ui_<rand>@example.com.",
+  "seed_data_creation": "Tests create/register TEST_i3_* + TEST_i3_other_* + TEST_autoexec_* + test_ui_* users. Automations and tasks under those users. All ephemeral \u2014 automation deleted at end of test. Research tasks and chat messages persist but only under TEST_ users.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend: pytest suites at /app/backend/tests/test_new_features.py (16 cases: settings CRUD/persistence/validation, research task full lifecycle, automations create/toggle/delete/isolation, chat regression) and test_automation_exec.py (1 case, ~90s, verifies the automation_loop actually fires \u2014 uses daily schedule set 90s in future; automation runs on 60s tick, last_run_at populates, next_run_at advances to tomorrow, a task of type='automation' completes). All PASS on preview URL. Frontend Playwright confirms UI wiring. Notable: (1) the 'While You Were Away' panel overlays the chat area on first dashboard load \u2014 tests using force=True click through but consider dismissing before UI interactions. (2) Chat with primary=nvidia can take >45s (cold start); default openrouter/free replies in ~10-15s. (3) Research task with real DDG search completed in ~10s in preview. (4) SpeechRecognition IS available in Playwright chromium (webkit prefix), so chat-mic-button was NOT disabled; the review request already acknowledged this ('do not fail voice on headless limitations').",
+  "rca of the issue": "No blocking bugs. Two low-severity observations: (a) Away panel visually overlaps chat area \u2014 UX polish only. (b) Chat with nvidia primary is slow to first token due to NIM cold start; already documented as the reason it's the fallback, not primary. All 17 new backend tests + 16-cases frontend interaction verified."
+}

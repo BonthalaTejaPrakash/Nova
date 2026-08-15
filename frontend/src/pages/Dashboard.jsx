@@ -1,18 +1,22 @@
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import { MessageSquare, ListTodo, Brain, Laptop, LogOut } from "lucide-react";
+import { MessageSquare, ListTodo, Brain, Laptop, LogOut, Clock, Settings } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { ChatPanel } from "@/components/dashboard/ChatPanel";
 import { TasksPanel } from "@/components/dashboard/TasksPanel";
 import { MemoryPanel } from "@/components/dashboard/MemoryPanel";
 import { DevicesPanel } from "@/components/dashboard/DevicesPanel";
 import { AwayPanel } from "@/components/dashboard/AwayPanel";
+import { AutomationsPanel } from "@/components/dashboard/AutomationsPanel";
+import { SettingsPanel } from "@/components/dashboard/SettingsPanel";
 
 const tabs = [
   { id: "chat", label: "NOVA Chat", icon: MessageSquare },
   { id: "tasks", label: "Tasks", icon: ListTodo },
+  { id: "automations", label: "Automations", icon: Clock },
   { id: "memory", label: "Memory", icon: Brain },
   { id: "devices", label: "Devices", icon: Laptop },
+  { id: "settings", label: "Settings", icon: Settings },
 ];
 
 export default function Dashboard() {
@@ -68,8 +72,10 @@ export default function Dashboard() {
           <AwayPanel />
           {tab === "chat" && <ChatPanel />}
           {tab === "tasks" && <TasksPanel />}
+          {tab === "automations" && <AutomationsPanel />}
           {tab === "memory" && <MemoryPanel />}
           {tab === "devices" && <DevicesPanel />}
+          {tab === "settings" && <SettingsPanel />}
         </main>
       </div>
     </div>

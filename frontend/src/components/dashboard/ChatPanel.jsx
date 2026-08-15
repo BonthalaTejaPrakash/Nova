@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect, useCallback } from "react";
-import { Send, Plus, Loader2 } from "lucide-react";
+import { Send, Plus, Loader2, Mic, Volume2, VolumeX } from "lucide-react";
 import api from "@/lib/api";
 
 const BACKEND = process.env.REACT_APP_BACKEND_URL;
+const SpeechRecognitionImpl = window.SpeechRecognition || window.webkitSpeechRecognition;
 
 export const ChatPanel = () => {
   const [sessions, setSessions] = useState([]);
@@ -10,7 +11,12 @@ export const ChatPanel = () => {
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [speakEnabled, setSpeakEnabled] = useState(false);
   const bottomRef = useRef(null);
+  const recognitionRef = useRef(null);
+  const speakRef = useRef(false);
+  speakRef.current = speakEnabled;
 
   const loadSessions = useCallback(async () => {
     try {
@@ -23,11 +29,46 @@ export const ChatPanel = () => {
 
   useEffect(() => {
     loadSessions();
+    return () => window.speechSynthesis?.cancel();
   }, [loadSessions]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
+
+  const speak = (text) => {
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.rate = 1.05;
+      window.speechSynthesis.speak(utter);
+    } catch (e) {
+      // ignore
+    }
+  };
+
+  const toggleMic = () => {
+    if (!SpeechRecognitionImpl) return;
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    const rec = new SpeechRecognitionImpl();
+    rec.lang = "en-US";
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    rec.onresult = (event) => {
+      const transcript = event.results[0][0].transcript;
+      setListening(false);
+      if (transcript) sendMessage(transcript);
+    };
+    rec.onerror = () => setListening(false);
+    rec.onend = () => setListening(false);
+    recognitionRef.current = rec;
+    setListening(true);
+    rec.start();
+  };
 
   const openSession = async (sid) => {
     setSessionId(sid);
@@ -53,7 +94,10 @@ export const ChatPanel = () => {
 
   const send = async (e) => {
     e.preventDefault();
-    const text = input.trim();
+    sendMessage(input.trim());
+  };
+
+  const sendMessage = async (text) => {
     if (!text || busy) return;
     setInput("");
     setBusy(true);
@@ -71,6 +115,7 @@ export const ChatPanel = () => {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+      let fullReply = "";
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -94,10 +139,12 @@ export const ChatPanel = () => {
           } else if (eventName === "done") {
             setSessionId(payload.session_id);
           } else if (payload.text) {
+            fullReply += payload.text;
             appendToLast((last) => ({ role: "assistant", content: last.content + payload.text }));
           }
         }
       }
+      if (speakRef.current && fullReply) speak(fullReply);
       loadSessions();
     } catch {
       appendToLast(() => ({ role: "assistant", content: "Error: connection failed. Please try again.", error: true }));
@@ -137,7 +184,9 @@ export const ChatPanel = () => {
           {messages.length === 0 && (
             <div className="h-full flex flex-col items-center justify-center gap-4" data-testid="chat-empty-state">
               <div className="nova-orb" style={{ width: 120, height: 120 }} />
-              <p className="font-mono-tech text-xs tracking-[0.2em] text-white/40">ASK NOVA ANYTHING</p>
+              <p className="font-mono-tech text-xs tracking-[0.2em] text-white/40">
+                {listening ? "LISTENING..." : "ASK NOVA ANYTHING"}
+              </p>
             </div>
           )}
           {messages.map((m, i) => (
@@ -159,14 +208,40 @@ export const ChatPanel = () => {
           <div ref={bottomRef} />
         </div>
 
-        <form onSubmit={send} className="border-t border-white/10 p-3 sm:p-4 flex gap-3 shrink-0" data-testid="chat-form">
+        <form onSubmit={send} className="border-t border-white/10 p-3 sm:p-4 flex gap-2 sm:gap-3 shrink-0" data-testid="chat-form">
+          <button
+            type="button"
+            onClick={toggleMic}
+            disabled={!SpeechRecognitionImpl || busy}
+            title={SpeechRecognitionImpl ? "Push to talk" : "Voice input is not supported in this browser"}
+            data-testid="chat-mic-button"
+            className={`inline-flex items-center justify-center px-4 border rounded-sm transition-colors disabled:opacity-30 ${
+              listening ? "border-red-400 text-red-400 status-dot" : "border-white/15 text-white/60 hover:text-white hover:border-white/30"
+            }`}
+          >
+            <Mic size={16} />
+          </button>
           <input
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Message NOVA..."
+            placeholder={listening ? "Listening..." : "Message NOVA..."}
             data-testid="chat-input"
             className="flex-1 bg-transparent border border-white/15 rounded-sm px-4 py-3 text-sm placeholder:text-white/30 focus:outline-none focus:ring-2 focus:ring-white/60 focus:border-transparent transition-shadow"
           />
+          <button
+            type="button"
+            onClick={() => {
+              if (speakEnabled) window.speechSynthesis?.cancel();
+              setSpeakEnabled(!speakEnabled);
+            }}
+            title={speakEnabled ? "Voice replies on" : "Voice replies off"}
+            data-testid="chat-speaker-toggle"
+            className={`inline-flex items-center justify-center px-4 border rounded-sm transition-colors ${
+              speakEnabled ? "border-white text-white" : "border-white/15 text-white/40 hover:text-white/70"
+            }`}
+          >
+            {speakEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
+          </button>
           <button
             type="submit"
             disabled={busy || !input.trim()}
